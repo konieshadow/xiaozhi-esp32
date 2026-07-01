@@ -360,6 +360,7 @@ void Application::Run() {
             if (GetDeviceState() == kDeviceStateIdle) {
                 UpdateKidsEnglishConversationStatus();
             }
+            UpdateKidsEnglishRecordingCaption();
             CheckKidsEnglishRecordingAutoStop();
 #endif
         
@@ -672,6 +673,7 @@ void Application::InitializeProtocol() {
                     aborted_ = false;
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
                     kids_english_submission_waiting_for_response_ = false;
+                    StopKidsEnglishRecordingCaption();
                     if (GetDeviceState() == kDeviceStateConnecting) {
                         SetDeviceState(kDeviceStateListening);
                     }
@@ -706,7 +708,10 @@ void Application::InitializeProtocol() {
                 auto text = cJSON_GetObjectItem(root, "text");
                 if (cJSON_IsString(text)) {
                     ESP_LOGI(TAG, "<< %s", text->valuestring);
-                    Schedule([display, message = std::string(text->valuestring)]() {
+                    Schedule([this, display, message = std::string(text->valuestring)]() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+                        StopKidsEnglishRecordingCaption();
+#endif
                         display->SetChatMessage("assistant", message.c_str());
                     });
                 }
@@ -715,7 +720,10 @@ void Application::InitializeProtocol() {
             auto text = cJSON_GetObjectItem(root, "text");
             if (cJSON_IsString(text)) {
                 ESP_LOGI(TAG, ">> %s", text->valuestring);
-                Schedule([display, message = std::string(text->valuestring)]() {
+                Schedule([this, display, message = std::string(text->valuestring)]() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+                    StopKidsEnglishRecordingCaption();
+#endif
                     display->SetChatMessage("user", message.c_str());
                 });
             }
@@ -1504,6 +1512,7 @@ void Application::SubmitKidsEnglishRecording() {
         }
     }
     if (wait_for_simulated_generation) {
+        StopKidsEnglishRecordingCaption();
         StopKidsEnglishRecordingDetection();
         Board::GetInstance().GetDisplay()->ShowNotification("模拟录音生成中");
         return;
@@ -1519,6 +1528,7 @@ void Application::SubmitKidsEnglishRecording() {
         return;
     }
 
+    StopKidsEnglishRecordingCaption();
     StopKidsEnglishRecordingDetection();
 
     if (kids_english_submit_recording_task_handle_ != nullptr) {
@@ -1551,6 +1561,7 @@ void Application::SubmitKidsEnglishRecording() {
 void Application::CancelKidsEnglishRecording(const char* reason) {
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
     ESP_LOGI(TAG, "Canceling Kids English recording: %s", reason);
+    StopKidsEnglishRecordingCaption();
     StopKidsEnglishRecordingDetection();
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1576,6 +1587,7 @@ void Application::CancelKidsEnglishRecording(const char* reason) {
 
 bool Application::StartKidsEnglishRecordingSubmission(std::vector<int16_t>&& pcm, const char* source) {
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
+    StopKidsEnglishRecordingCaption();
     StopKidsEnglishRecordingDetection();
 
     if (kids_english_submit_recording_task_handle_ != nullptr) {
@@ -1709,6 +1721,74 @@ void Application::StopKidsEnglishRecordingCheckTimer() {
     if (esp_timer_is_active(kids_english_recording_timer_handle_)) {
         esp_timer_stop(kids_english_recording_timer_handle_);
     }
+#endif
+}
+
+void Application::StartKidsEnglishRecordingCaption() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+    kids_english_recording_caption_active_ = true;
+    kids_english_recording_caption_self_test_ = false;
+    kids_english_recording_caption_tick_ = 0;
+    UpdateKidsEnglishRecordingCaption();
+#endif
+}
+
+void Application::StartKidsEnglishSelfTestRecordingCaption() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+    kids_english_recording_caption_active_ = true;
+    kids_english_recording_caption_self_test_ = true;
+    kids_english_recording_caption_tick_ = 0;
+    UpdateKidsEnglishRecordingCaption();
+#endif
+}
+
+void Application::StopKidsEnglishSelfTestRecordingCaption() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+    if (kids_english_recording_caption_self_test_) {
+        StopKidsEnglishRecordingCaption();
+    }
+#endif
+}
+
+void Application::StopKidsEnglishRecordingCaption() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+    bool was_active = kids_english_recording_caption_active_;
+    kids_english_recording_caption_active_ = false;
+    kids_english_recording_caption_self_test_ = false;
+    kids_english_recording_caption_tick_ = 0;
+#if !CONFIG_USE_WECHAT_MESSAGE_STYLE
+    if (was_active) {
+        Board::GetInstance().GetDisplay()->SetChatMessage("system", "");
+    }
+#endif
+#endif
+}
+
+void Application::UpdateKidsEnglishRecordingCaption() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+    bool can_show_caption =
+        kids_english_recording_caption_self_test_ || GetDeviceState() == kDeviceStateListening;
+    if (!kids_english_recording_caption_active_ || !can_show_caption) {
+        return;
+    }
+
+#ifdef CONFIG_USE_WECHAT_MESSAGE_STYLE
+    if (kids_english_recording_caption_tick_ > 0) {
+        return;
+    }
+#endif
+
+    constexpr const char* kRecordingCaptions[] = {
+        "正在录音",
+        "正在录音.",
+        "正在录音..",
+        "正在录音...",
+    };
+    const char* caption =
+        kRecordingCaptions[kids_english_recording_caption_tick_ %
+                           (sizeof(kRecordingCaptions) / sizeof(kRecordingCaptions[0]))];
+    Board::GetInstance().GetDisplay()->SetChatMessage("system", caption);
+    kids_english_recording_caption_tick_++;
 #endif
 }
 
@@ -1889,6 +1969,7 @@ void Application::KidsEnglishSelfTestTask() {
 
 void Application::FinishKidsEnglishSelfTest(bool passed) {
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
+    StopKidsEnglishSelfTestRecordingCaption();
     auto display = Board::GetInstance().GetDisplay();
     display->SetChatMessage("system", passed ? "Kids English self-test passed"
                                              : "Kids English self-test failed");
@@ -2067,6 +2148,7 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
+            StopKidsEnglishRecordingCaption();
             StopKidsEnglishRecordingDetection();
             UpdateKidsEnglishConversationStatus();
 #endif
@@ -2078,6 +2160,7 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateConnecting:
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
+            StopKidsEnglishRecordingCaption();
             UpdateKidsEnglishConversationStatus("连接中");
 #endif
             display->SetStatus(Lang::Strings::CONNECTING);
@@ -2097,6 +2180,9 @@ void Application::HandleStateChangedEvent() {
                 using_simulated_recording = kids_english_simulated_recording_active_ ||
                                             kids_english_simulated_recording_task_handle_ != nullptr ||
                                             !kids_english_simulated_recording_queue_.empty();
+            }
+            if (!using_simulated_recording) {
+                StartKidsEnglishRecordingCaption();
             }
 #endif
 
@@ -2156,6 +2242,7 @@ void Application::HandleStateChangedEvent() {
         }
         case kDeviceStateSpeaking:
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
+            StopKidsEnglishRecordingCaption();
             StopKidsEnglishRecordingDetection();
             UpdateKidsEnglishConversationStatus();
 #endif
@@ -2172,6 +2259,7 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateWifiConfiguring:
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
+            StopKidsEnglishRecordingCaption();
             StopKidsEnglishRecordingDetection();
 #endif
             audio_service_.EnableVoiceProcessing(false);

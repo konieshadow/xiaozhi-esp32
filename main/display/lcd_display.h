@@ -66,8 +66,10 @@ protected:
     lv_obj_t* CreateDebugAction(lv_obj_t* parent, const char* icon_text, const char* label_text,
                                 void (*handler)(lv_event_t*), void* user_data = nullptr);
     void AddDebugInfoRow(lv_obj_t* parent, const char* label, const std::string& value);
+    void UpdateListeningCaptionFallback();
     virtual bool Lock(int timeout_ms = 0) override;
     virtual void Unlock() override;
+    int listening_caption_tick_ = 0;
 
 protected:
     // Add protected constructor
@@ -75,6 +77,8 @@ protected:
     
 public:
     ~LcdDisplay();
+    virtual void SetStatus(const char* status) override;
+    virtual void UpdateStatusBar(bool update_all = false) override;
     virtual void SetEmotion(const char* emotion) override;
     virtual void SetChatMessage(const char* role, const char* content) override;
     virtual void ClearChatMessages() override;

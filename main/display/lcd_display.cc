@@ -52,6 +52,10 @@ constexpr DebugPhrase kDebugPhrases[] = {
     {"Help me.", "Can you help me with this word?"},
     {"Goodbye.", "Goodbye. See you next time."},
 };
+
+bool IsRecordingCaptionText(const char* text) {
+    return text != nullptr && strncmp(text, "正在录音", strlen("正在录音")) == 0;
+}
 }  // namespace
 
 LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
@@ -682,7 +686,12 @@ void LcdDisplay::RenderDebugMenu() {
 
 void LcdDisplay::RenderDebugHome() {
 #if CONFIG_USE_KIDS_ENGLISH_SERVER
-    CreateDebugAction(debug_content_, FONT_AWESOME_MICROPHONE, "开始/提交练习", [](lv_event_t*) {
+    CreateDebugAction(debug_content_, FONT_AWESOME_MICROPHONE, "开始/提交练习", [](lv_event_t* e) {
+        auto target = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+        auto display = static_cast<LcdDisplay*>(lv_obj_get_user_data(target));
+        if (display != nullptr) {
+            display->HideDebugMenu();
+        }
         Application::GetInstance().ToggleChatState();
     });
     CreateDebugAction(debug_content_, FONT_AWESOME_CIRCLE_INFO, "设备信息", [](lv_event_t* e) {
@@ -1598,6 +1607,48 @@ void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
     lv_obj_remove_flag(preview_image_, LV_OBJ_FLAG_HIDDEN);
     esp_timer_stop(preview_timer_);
     ESP_ERROR_CHECK(esp_timer_start_once(preview_timer_, PREVIEW_IMAGE_DURATION_MS * 1000));
+}
+
+void LcdDisplay::SetStatus(const char* status) {
+    LvglDisplay::SetStatus(status);
+    UpdateListeningCaptionFallback();
+}
+
+void LcdDisplay::UpdateStatusBar(bool update_all) {
+    LvglDisplay::UpdateStatusBar(update_all);
+    UpdateListeningCaptionFallback();
+}
+
+void LcdDisplay::UpdateListeningCaptionFallback() {
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+    if (Application::GetInstance().GetDeviceState() != kDeviceStateListening) {
+        listening_caption_tick_ = 0;
+        return;
+    }
+    if (chat_message_label_ == nullptr || bottom_bar_ == nullptr || hide_subtitle_) {
+        return;
+    }
+
+    DisplayLockGuard lock(this);
+    const char* current_text = lv_label_get_text(chat_message_label_);
+    if (current_text != nullptr && current_text[0] != '\0' &&
+        !IsRecordingCaptionText(current_text)) {
+        return;
+    }
+
+    constexpr const char* kRecordingCaptions[] = {
+        "正在录音",
+        "正在录音.",
+        "正在录音..",
+        "正在录音...",
+    };
+    const char* caption =
+        kRecordingCaptions[listening_caption_tick_ %
+                           (sizeof(kRecordingCaptions) / sizeof(kRecordingCaptions[0]))];
+    lv_label_set_text(chat_message_label_, caption);
+    lv_obj_remove_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+    listening_caption_tick_++;
+#endif
 }
 
 void LcdDisplay::SetChatMessage(const char* role, const char* content) {

@@ -123,6 +123,8 @@ public:
     void SetOutputVolume(int volume);
     void SendSimulatedRecording(const std::string& text);
     void StartKidsEnglishSelfTest();
+    void StartKidsEnglishSelfTestRecordingCaption();
+    void StopKidsEnglishSelfTestRecordingCaption();
     void SetKidsEnglishEnvironment(KidsEnglishProtocol::Environment environment);
     void MarkKidsEnglishConversationStarted();
     
@@ -173,6 +175,9 @@ private:
     bool kids_english_simulated_submit_requested_ = false;
     bool kids_english_reload_protocol_pending_ = false;
     bool kids_english_reset_protocol_pending_ = false;
+    bool kids_english_recording_caption_active_ = false;
+    bool kids_english_recording_caption_self_test_ = false;
+    int kids_english_recording_caption_tick_ = 0;
     void ReloadKidsEnglishProtocol();
     bool kids_english_submission_waiting_for_response_ = false;
     int kids_english_daily_conversation_count_ = 0;
@@ -216,6 +221,9 @@ private:
     void StopKidsEnglishRecordingCheckTimer();
     void HandleKidsEnglishVadChange(bool speaking);
     void CheckKidsEnglishRecordingAutoStop();
+    void StartKidsEnglishRecordingCaption();
+    void StopKidsEnglishRecordingCaption();
+    void UpdateKidsEnglishRecordingCaption();
     void ResetKidsEnglishDailyStatusIfNeeded();
     void UpdateKidsEnglishConversationStatus(const char* phase = nullptr);
 

@@ -200,6 +200,14 @@ bool KidsEnglishProtocol::RunSelfTest() {
         }
         return drained;
     };
+    auto start_recording_caption = []() {
+        Application::GetInstance().Schedule(
+            []() { Application::GetInstance().StartKidsEnglishSelfTestRecordingCaption(); });
+    };
+    auto stop_recording_caption = []() {
+        Application::GetInstance().Schedule(
+            []() { Application::GetInstance().StopKidsEnglishSelfTestRecordingCaption(); });
+    };
 
     if (!wait_for_reply_playback("initial_audio_playback", 0)) {
         return finish_self_test(false);
@@ -220,7 +228,9 @@ bool KidsEnglishProtocol::RunSelfTest() {
             return finish_self_test(false);
         }
         std::vector<int16_t> turn_pcm;
+        start_recording_caption();
         if (!GenerateSimulatedRecordingPcm(turn_text, turn_pcm)) {
+            stop_recording_caption();
             ESP_LOGE(TAG, "KIDS_ENGLISH_SELF_TEST_FAIL step=generate_turn_pcm turn=%u text=%s",
                      turn_number, turn_text);
             return finish_self_test(false);
@@ -236,6 +246,7 @@ bool KidsEnglishProtocol::RunSelfTest() {
         play_self_test_cue("recording_submit_cue", turn_number, Lang::Sounds::OGG_SUCCESS, false);
         if (self_test_transport == ConversationTransportMode::kWebSocket) {
             if (!UploadPcmAudioWebSocket(turn_pcm, conversation_id)) {
+                stop_recording_caption();
                 ESP_LOGE(TAG,
                          "KIDS_ENGLISH_SELF_TEST_FAIL step=upload_audio turn=%u "
                          "transport=websocket",
@@ -245,11 +256,13 @@ bool KidsEnglishProtocol::RunSelfTest() {
         } else {
             UploadResult upload = UploadPcmAudio(std::move(turn_pcm), conversation_id);
             if (upload != UploadResult::kSuccess) {
+                stop_recording_caption();
                 ESP_LOGE(TAG, "KIDS_ENGLISH_SELF_TEST_FAIL step=upload_audio turn=%u result=%d",
                          turn_number, static_cast<int>(upload));
                 return finish_self_test(false);
             }
         }
+        stop_recording_caption();
         if (!wait_for_reply_playback("conversation_turn_playback", turn_number)) {
             return finish_self_test(false);
         }
