@@ -367,9 +367,10 @@ void KidsEnglishProtocol::HandleWsTextFrame(const char* data, size_t len) {
         cJSON* payload = cJSON_CreateObject();
         SendWsTextFrame(BuildWsJsonEnvelope("pong", payload));
     } else if (event_type == "pong" || event_type == "ack" || event_type == "buffer.status" ||
-               event_type == "server.state" || event_type == "asr.partial" ||
-               event_type == "assistant.text.delta") {
+               event_type == "asr.partial" || event_type == "assistant.text.delta") {
         // Optional or diagnostic events; receipt updates last_incoming_time_ above.
+    } else if (event_type == "server.state") {
+        HandleWsServerState(root);
     } else if (event_type == "conversation.started") {
         HandleWsConversationStarted(root);
     } else if (event_type == "assistant.text.final") {
@@ -926,13 +927,40 @@ void KidsEnglishProtocol::HandleWsServerFallback(const cJSON* root) {
     ESP_LOGW(TAG, "WebSocket server switched to adapter fallback path: reason=%s", reason.c_str());
 }
 
+void KidsEnglishProtocol::HandleWsServerState(const cJSON* root) {
+    auto payload = cJSON_GetObjectItem(root, "payload");
+    ServerDisplayCommand command;
+    command.device_state = JsonString(cJSON_GetObjectItem(payload, "deviceState"));
+    command.screen_cue = JsonString(cJSON_GetObjectItem(payload, "screenCue"));
+    command.text = JsonString(cJSON_GetObjectItem(payload, "displayText"));
+    auto retry_after_ms = cJSON_GetObjectItem(payload, "retryAfterMs");
+    if (cJSON_IsNumber(retry_after_ms)) {
+        command.retry_after_ms = retry_after_ms->valueint;
+        command.has_retry_after_ms = true;
+    }
+    ESP_LOGI(TAG, "WebSocket server.state deviceState=%s screenCue=%s retryAfterMs=%d",
+             command.device_state.c_str(), command.screen_cue.c_str(),
+             command.has_retry_after_ms ? command.retry_after_ms : -1);
+    if (command.device_state == "error" || command.screen_cue == "error") {
+        HandleServerDisplayCommand(command, "ws_server_state");
+    }
+}
+
 void KidsEnglishProtocol::HandleWsError(const cJSON* root) {
     auto payload = cJSON_GetObjectItem(root, "payload");
     std::string code = JsonString(cJSON_GetObjectItem(payload, "code"));
+    std::string message = JsonString(cJSON_GetObjectItem(payload, "message"));
     std::string fallback = JsonString(cJSON_GetObjectItem(payload, "fallback"));
     bool recoverable = JsonBool(cJSON_GetObjectItem(payload, "recoverable"), false);
-    ESP_LOGW(TAG, "WebSocket error: code=%s recoverable=%s fallback=%s", code.c_str(),
-             recoverable ? "true" : "false", fallback.c_str());
+    ServerDisplayCommand command;
+    bool displayed = ParseServerDisplayCommand(cJSON_GetObjectItem(payload, "display"), command) &&
+                     HandleServerDisplayCommand(command, "ws_error");
+    if (!displayed && !message.empty()) {
+        SetError(message);
+    }
+    ESP_LOGW(TAG, "WebSocket error: code=%s recoverable=%s fallback=%s displayed=%s message=%s",
+             code.c_str(), recoverable ? "true" : "false", fallback.c_str(),
+             displayed ? "true" : "false", message.c_str());
     if (fallback == "http" || !recoverable) {
         MarkWebSocketFallback();
     }

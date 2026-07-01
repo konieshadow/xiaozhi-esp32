@@ -254,7 +254,7 @@ bool KidsEnglishProtocol::SubmitPcmAudio(std::vector<int16_t>&& pcm) {
         upload_in_progress_ = false;
     }
 
-    if (!ok) {
+    if (!ok && !error_occurred_) {
         SetError(Lang::Strings::SERVER_ERROR);
     }
     return ok;
@@ -314,7 +314,7 @@ void KidsEnglishProtocol::SendStopListening() {
         upload_in_progress_ = false;
     }
 
-    if (!ok) {
+    if (!ok && !error_occurred_) {
         SetError(Lang::Strings::SERVER_ERROR);
     }
 }

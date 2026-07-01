@@ -1542,6 +1542,8 @@ void Application::SubmitKidsEnglishRecording() {
         return;
     }
 
+    ESP_LOGI(TAG, "Kids English recording captured; playing submission cue");
+    audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
     StartKidsEnglishRecordingSubmission(std::move(pcm), "microphone");
 #endif
 }
@@ -2099,7 +2101,12 @@ void Application::HandleStateChangedEvent() {
 #endif
 
             // Make sure the audio processor is running
-            if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
+            bool should_play_recording_ready_sound = play_popup_on_listening_;
+#if CONFIG_USE_KIDS_ENGLISH_SERVER
+            should_play_recording_ready_sound =
+                should_play_recording_ready_sound || !using_simulated_recording;
+#endif
+            if (should_play_recording_ready_sound || !audio_service_.IsAudioProcessorRunning()) {
                 // For auto mode, wait for playback queue to be empty before enabling voice processing
                 // This prevents audio truncation when STOP arrives late due to network jitter
                 if (listening_mode_ == kListeningModeAutoStop) {
@@ -2114,6 +2121,11 @@ void Application::HandleStateChangedEvent() {
                     audio_service_.EndPcmCapture();
                     audio_service_.EnableVoiceProcessing(false);
                 } else {
+                    if (should_play_recording_ready_sound) {
+                        ESP_LOGI(TAG, "Kids English listening ready; playing recording cue");
+                        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+                        audio_service_.WaitForPlaybackQueueEmpty();
+                    }
                     audio_service_.BeginPcmCapture();
                     audio_service_.EnableVoiceProcessing(true);
                     if (listening_mode_ == kListeningModeAutoStop) {
@@ -2136,7 +2148,9 @@ void Application::HandleStateChangedEvent() {
             // Play popup sound after ResetDecoder (in EnableVoiceProcessing) has been called
             if (play_popup_on_listening_) {
                 play_popup_on_listening_ = false;
+#if !CONFIG_USE_KIDS_ENGLISH_SERVER
                 audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+#endif
             }
             break;
         }

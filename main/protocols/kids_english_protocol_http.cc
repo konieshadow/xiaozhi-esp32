@@ -242,7 +242,8 @@ void KidsEnglishProtocol::LogDeviceHelloResponse(const cJSON* root) const {
 
 bool KidsEnglishProtocol::RequestJson(const std::string& method, const std::string& path,
                                       const std::string& body, cJSON** response_root,
-                                      int timeout_ms, bool authenticated) {
+                                      int timeout_ms, bool authenticated,
+                                      bool handle_server_display) {
     if (response_root != nullptr) {
         *response_root = nullptr;
     }
@@ -277,6 +278,13 @@ bool KidsEnglishProtocol::RequestJson(const std::string& method, const std::stri
     http->Close();
     if (status < 200 || status >= 300) {
         ESP_LOGE(TAG, "HTTP status %d, body: %s", status, response.c_str());
+        if (handle_server_display) {
+            cJSON* error_root = cJSON_Parse(response.c_str());
+            if (error_root != nullptr) {
+                HandleServerErrorDisplay(error_root, path.c_str());
+                cJSON_Delete(error_root);
+            }
+        }
         return false;
     }
 
@@ -289,6 +297,9 @@ bool KidsEnglishProtocol::RequestJson(const std::string& method, const std::stri
     auto ok = cJSON_GetObjectItem(root, "ok");
     if (!cJSON_IsTrue(ok)) {
         ESP_LOGE(TAG, "Server returned error: %s", GetErrorMessage(root).c_str());
+        if (handle_server_display) {
+            HandleServerErrorDisplay(root, path.c_str());
+        }
         cJSON_Delete(root);
         return false;
     }
@@ -303,7 +314,7 @@ bool KidsEnglishProtocol::RequestJson(const std::string& method, const std::stri
 
 bool KidsEnglishProtocol::CheckHealth(bool set_error) {
     cJSON* root = nullptr;
-    bool ok = RequestJson("GET", "/health", "", &root, kHealthTimeoutMs, false);
+    bool ok = RequestJson("GET", "/health", "", &root, kHealthTimeoutMs, false, set_error);
     if (root != nullptr) {
         auto data = cJSON_GetObjectItem(root, "data");
         UpdateServerTimeOffset(cJSON_GetObjectItem(data, "timestamp"));
@@ -321,8 +332,9 @@ bool KidsEnglishProtocol::DeviceHello(bool set_error, bool schedule_welcome_pref
                                       bool update_transport) {
     cJSON* root = nullptr;
     std::string body = BuildDeviceHelloBody();
-    if (!RequestJson("POST", "/api/device/hello", body, &root, kDeviceHelloTimeoutMs)) {
-        if (set_error) {
+    if (!RequestJson("POST", "/api/device/hello", body, &root, kDeviceHelloTimeoutMs, true,
+                     set_error)) {
+        if (set_error && !error_occurred_) {
             SetError(Lang::Strings::SERVER_NOT_CONNECTED);
         }
         return false;
@@ -376,7 +388,9 @@ bool KidsEnglishProtocol::StartConversation(const char* trigger) {
     std::string body = BuildStartConversationBody(trigger);
     if (!RequestJson("POST", "/api/conversations/start", body, &root,
                      kStartConversationTimeoutMs)) {
-        SetError(Lang::Strings::SERVER_NOT_CONNECTED);
+        if (!error_occurred_) {
+            SetError(Lang::Strings::SERVER_NOT_CONNECTED);
+        }
         return false;
     }
 
@@ -384,7 +398,9 @@ bool KidsEnglishProtocol::StartConversation(const char* trigger) {
     bool ok = ParseConversationResponse(root, response);
     cJSON_Delete(root);
     if (!ok) {
-        SetError(Lang::Strings::SERVER_ERROR);
+        if (!error_occurred_) {
+            SetError(Lang::Strings::SERVER_ERROR);
+        }
         return false;
     }
 
@@ -457,7 +473,9 @@ KidsEnglishProtocol::UploadResult KidsEnglishProtocol::UploadPcmAudio(
              (unsigned)response.size());
     if (status < 200 || status >= 300) {
         cJSON* error_root = cJSON_Parse(response.c_str());
-        if (status == 409 && IsConversationEndedError(error_root)) {
+        bool displayed =
+            error_root != nullptr && HandleServerErrorDisplay(error_root, path.c_str());
+        if (!displayed && status == 409 && IsConversationEndedError(error_root)) {
             bool was_open = ClearServerEndedConversation("http_409_conversation_ended");
             EmitTtsMessage("stop", nullptr, false);
             EmitEmotion("neutral");
@@ -488,7 +506,8 @@ KidsEnglishProtocol::UploadResult KidsEnglishProtocol::UploadPcmAudio(
     auto ok = cJSON_GetObjectItem(root, "ok");
     if (!cJSON_IsTrue(ok)) {
         ESP_LOGE(TAG, "Upload returned error: %s", GetErrorMessage(root).c_str());
-        if (IsConversationEndedError(root)) {
+        bool displayed = HandleServerErrorDisplay(root, path.c_str());
+        if (!displayed && IsConversationEndedError(root)) {
             bool was_open = ClearServerEndedConversation("http_ok_false_conversation_ended");
             EmitTtsMessage("stop", nullptr, false);
             EmitEmotion("neutral");
@@ -530,14 +549,18 @@ bool KidsEnglishProtocol::RequestStandaloneTts(const std::string& text,
     cJSON* root = nullptr;
     std::string body = BuildStandaloneTtsBody(text);
     if (!RequestJson("POST", "/api/device/tts", body, &root, kStandaloneSpeechTimeoutMs)) {
-        SetError(Lang::Strings::SERVER_NOT_CONNECTED);
+        if (!error_occurred_) {
+            SetError(Lang::Strings::SERVER_NOT_CONNECTED);
+        }
         return false;
     }
 
     bool parsed = ParseStandaloneTtsResponse(root, response);
     cJSON_Delete(root);
     if (!parsed) {
-        SetError(Lang::Strings::SERVER_ERROR);
+        if (!error_occurred_) {
+            SetError(Lang::Strings::SERVER_ERROR);
+        }
         return false;
     }
 
@@ -592,6 +615,11 @@ bool KidsEnglishProtocol::UploadStandaloneAsrAudio(const std::string& wav,
     http->Close();
     ESP_LOGI(TAG, "Standalone ASR HTTP status=%d responseBytes=%u", status, (unsigned)body.size());
     if (status < 200 || status >= 300) {
+        cJSON* error_root = cJSON_Parse(body.c_str());
+        if (error_root != nullptr) {
+            HandleServerErrorDisplay(error_root, path.c_str());
+            cJSON_Delete(error_root);
+        }
         ESP_LOGE(TAG, "Standalone ASR failed, status=%d, body=%s", status, body.c_str());
         return false;
     }
@@ -605,6 +633,7 @@ bool KidsEnglishProtocol::UploadStandaloneAsrAudio(const std::string& wav,
     auto ok = cJSON_GetObjectItem(root, "ok");
     if (!cJSON_IsTrue(ok)) {
         ESP_LOGE(TAG, "Standalone ASR returned error: %s", GetErrorMessage(root).c_str());
+        HandleServerErrorDisplay(root, path.c_str());
         cJSON_Delete(root);
         return false;
     }

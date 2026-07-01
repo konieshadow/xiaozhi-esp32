@@ -108,6 +108,15 @@ private:
         int total_duration_ms = -1;
     };
 
+    struct ServerDisplayCommand {
+        std::string command;
+        std::string device_state;
+        std::string screen_cue;
+        std::string text;
+        int retry_after_ms = -1;
+        bool has_retry_after_ms = false;
+    };
+
     enum class UploadResult {
         kSuccess,
         kFailed,
@@ -260,7 +269,8 @@ private:
 
     std::string BuildUrl(const char* path) const;
     bool RequestJson(const std::string& method, const std::string& path, const std::string& body,
-                     cJSON** response_root, int timeout_ms, bool authenticated = true);
+                     cJSON** response_root, int timeout_ms, bool authenticated = true,
+                     bool handle_server_display = true);
     void AddDeviceAuthHeaders(Http* http, const std::string& method, const std::string& path,
                               const std::string& body_sha256);
     std::string BuildDeviceHelloBody() const;
@@ -347,6 +357,11 @@ private:
     void FlushPendingTtsStop();
     void EmitConversationStop(const std::string& text, bool continue_listening,
                               const char* end_reason);
+    bool ParseServerDisplayCommand(const cJSON* display, ServerDisplayCommand& command) const;
+    bool ParseErrorDisplayCommand(const cJSON* root, ServerDisplayCommand& command) const;
+    bool HandleServerDisplayCommand(const ServerDisplayCommand& command, const char* source);
+    bool HandleServerErrorDisplay(const cJSON* root, const char* source);
+    void HandleWsServerState(const cJSON* root);
     bool HandleWsAudioPlayback();
     bool HandleWsAudioUrl(const std::string& url);
     void HandleWsAudioUrlAsync(const std::string& url);

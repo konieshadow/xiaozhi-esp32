@@ -93,6 +93,61 @@ void KidsEnglishProtocol::EmitConversationStop(const std::string& text, bool con
     }
 }
 
+bool KidsEnglishProtocol::ParseServerDisplayCommand(const cJSON* display,
+                                                    ServerDisplayCommand& command) const {
+    if (!cJSON_IsObject(display)) {
+        return false;
+    }
+
+    command = ServerDisplayCommand{};
+    command.command = JsonString(cJSON_GetObjectItem(display, "command"));
+    if (!command.command.empty() && command.command != "show_error") {
+        return false;
+    }
+    command.device_state = JsonString(cJSON_GetObjectItem(display, "deviceState"));
+    command.screen_cue = JsonString(cJSON_GetObjectItem(display, "screenCue"));
+    command.text = JsonString(cJSON_GetObjectItem(display, "text"));
+    auto retry_after_ms = cJSON_GetObjectItem(display, "retryAfterMs");
+    if (cJSON_IsNumber(retry_after_ms)) {
+        command.retry_after_ms = retry_after_ms->valueint;
+        command.has_retry_after_ms = true;
+    }
+
+    return !command.text.empty() || command.device_state == "error" ||
+           command.screen_cue == "error";
+}
+
+bool KidsEnglishProtocol::ParseErrorDisplayCommand(const cJSON* root,
+                                                   ServerDisplayCommand& command) const {
+    auto error = cJSON_GetObjectItem(root, "error");
+    if (!cJSON_IsObject(error)) {
+        return false;
+    }
+    return ParseServerDisplayCommand(cJSON_GetObjectItem(error, "display"), command);
+}
+
+bool KidsEnglishProtocol::HandleServerDisplayCommand(const ServerDisplayCommand& command,
+                                                     const char* source) {
+    if (command.text.empty()) {
+        return false;
+    }
+
+    ESP_LOGW(TAG,
+             "Server display command: source=%s command=%s deviceState=%s screenCue=%s "
+             "retryAfterMs=%d text=%s",
+             source == nullptr ? "unknown" : source,
+             command.command.empty() ? "show_error" : command.command.c_str(),
+             command.device_state.c_str(), command.screen_cue.c_str(),
+             command.has_retry_after_ms ? command.retry_after_ms : -1, command.text.c_str());
+    SetError(command.text);
+    return true;
+}
+
+bool KidsEnglishProtocol::HandleServerErrorDisplay(const cJSON* root, const char* source) {
+    ServerDisplayCommand command;
+    return ParseErrorDisplayCommand(root, command) && HandleServerDisplayCommand(command, source);
+}
+
 bool KidsEnglishProtocol::HandleConversationResponse(const ConversationResponse& response,
                                                      const char* fallback_text,
                                                      bool wait_for_playback, bool defer_tts_stop,
@@ -268,6 +323,11 @@ void KidsEnglishProtocol::DispatchJson(cJSON* root) {
 }
 
 std::string KidsEnglishProtocol::GetErrorMessage(const cJSON* root) const {
+    ServerDisplayCommand command;
+    if (ParseErrorDisplayCommand(root, command) && !command.text.empty()) {
+        return command.text;
+    }
+
     auto error = cJSON_GetObjectItem(root, "error");
     auto code = cJSON_GetObjectItem(error, "code");
     auto message = cJSON_GetObjectItem(error, "message");

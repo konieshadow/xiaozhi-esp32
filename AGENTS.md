@@ -78,6 +78,8 @@ Follow `/Users/konie/.codex/RTK.md`: prefix shell commands with `rtk` when worki
 
 Use `rtk proxy` for commands that `rtk` cannot parse directly, such as complex `find` predicates or shell snippets. Keep firmware edits narrowly scoped, especially in shared display and board abstractions. Avoid broad `clang-format` runs over large existing files; format only the lines or files you intentionally changed.
 
+When a Kids English self-test fails, do not weaken, skip, or relax the self-test path just to make it pass. Preserve the failing evidence, identify the real root cause, and fix the underlying client/server behavior instead.
+
 ## Related Service Project
 
 The children's English speaking practice service is maintained outside this firmware repository at `/Users/konie/Codes/github/xiaozhi-server` (`../xiaozhi-server` from this repository root). Do not add service-side source code to this ESP32 firmware repo unless explicitly requested.

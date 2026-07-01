@@ -183,6 +183,23 @@ bool KidsEnglishProtocol::RunSelfTest() {
         }
         return drained;
     };
+    auto play_self_test_cue = [](const char* step, unsigned turn, const std::string_view& sound,
+                                 bool wait_for_drain) -> bool {
+        auto& audio_service = Application::GetInstance().GetAudioService();
+        ESP_LOGI(TAG, "KIDS_ENGLISH_SELF_TEST_STEP %s turn=%u", step, turn);
+        audio_service.PlaySound(sound);
+        if (!wait_for_drain) {
+            return true;
+        }
+        bool drained = audio_service.WaitForPlaybackQueueEmpty(kSelfTestPlaybackDrainTimeoutMs);
+        if (!drained) {
+            ESP_LOGE(TAG,
+                     "KIDS_ENGLISH_SELF_TEST_FAIL step=%s turn=%u reason=cue_playback_timeout "
+                     "timeoutMs=%d",
+                     step, turn, kSelfTestPlaybackDrainTimeoutMs);
+        }
+        return drained;
+    };
 
     if (!wait_for_reply_playback("initial_audio_playback", 0)) {
         return finish_self_test(false);
@@ -197,10 +214,15 @@ bool KidsEnglishProtocol::RunSelfTest() {
     std::vector<int16_t> ended_upload_pcm;
     for (size_t turn_index = 0; turn_index < self_test_turn_count; ++turn_index) {
         const char* turn_text = kSelfTestConversationTexts[turn_index];
+        unsigned turn_number = static_cast<unsigned>(turn_index + 1);
+        if (!play_self_test_cue("recording_ready_cue", turn_number, Lang::Sounds::OGG_POPUP,
+                                true)) {
+            return finish_self_test(false);
+        }
         std::vector<int16_t> turn_pcm;
         if (!GenerateSimulatedRecordingPcm(turn_text, turn_pcm)) {
             ESP_LOGE(TAG, "KIDS_ENGLISH_SELF_TEST_FAIL step=generate_turn_pcm turn=%u text=%s",
-                     (unsigned)(turn_index + 1), turn_text);
+                     turn_number, turn_text);
             return finish_self_test(false);
         }
         if (self_test_transport == ConversationTransportMode::kHttp && turn_index == 0) {
@@ -210,32 +232,31 @@ bool KidsEnglishProtocol::RunSelfTest() {
         ESP_LOGI(TAG,
                  "KIDS_ENGLISH_SELF_TEST_STEP conversation_turn begin turn=%u/%u "
                  "conversationId=%s text=%s",
-                 (unsigned)(turn_index + 1), (unsigned)self_test_turn_count,
-                 conversation_id.c_str(), turn_text);
+                 turn_number, (unsigned)self_test_turn_count, conversation_id.c_str(), turn_text);
+        play_self_test_cue("recording_submit_cue", turn_number, Lang::Sounds::OGG_SUCCESS, false);
         if (self_test_transport == ConversationTransportMode::kWebSocket) {
             if (!UploadPcmAudioWebSocket(turn_pcm, conversation_id)) {
                 ESP_LOGE(TAG,
                          "KIDS_ENGLISH_SELF_TEST_FAIL step=upload_audio turn=%u "
                          "transport=websocket",
-                         (unsigned)(turn_index + 1));
+                         turn_number);
                 return finish_self_test(false);
             }
         } else {
             UploadResult upload = UploadPcmAudio(std::move(turn_pcm), conversation_id);
             if (upload != UploadResult::kSuccess) {
                 ESP_LOGE(TAG, "KIDS_ENGLISH_SELF_TEST_FAIL step=upload_audio turn=%u result=%d",
-                         (unsigned)(turn_index + 1), static_cast<int>(upload));
+                         turn_number, static_cast<int>(upload));
                 return finish_self_test(false);
             }
         }
-        if (!wait_for_reply_playback("conversation_turn_playback", (unsigned)(turn_index + 1))) {
+        if (!wait_for_reply_playback("conversation_turn_playback", turn_number)) {
             return finish_self_test(false);
         }
         ESP_LOGI(TAG,
                  "KIDS_ENGLISH_SELF_TEST_STEP conversation_turn ok turn=%u/%u "
                  "conversationId=%s",
-                 (unsigned)(turn_index + 1), (unsigned)self_test_turn_count,
-                 conversation_id.c_str());
+                 turn_number, (unsigned)self_test_turn_count, conversation_id.c_str());
     }
     ESP_LOGI(TAG,
              "KIDS_ENGLISH_SELF_TEST_STEP upload_audio ok conversationId=%s turns=%u transport=%s",
